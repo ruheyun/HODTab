@@ -213,7 +213,7 @@ class GaussianDiffusion(torch.nn.Module):
 
         return t, pt
     
-    def compute_loss(self, x, out_dict):
+    def compute_loss(self, x, y=None):
         b = x.shape[0]
         device = x.device
 
@@ -225,7 +225,7 @@ class GaussianDiffusion(torch.nn.Module):
         model_out = self._denoise_fn(
             x_t,
             t,
-            out_dict
+            y=y
         )
 
         losses = self._gaussian_loss(model_out, noise)

@@ -107,16 +107,23 @@ class TabDiff:
         total_losses = []
 
         # iterate over distinct mini-batches
-        for (x,) in dataloader:
+        for batch in dataloader:
             # set network in training mode
             self.synthesizer.train()
+
+            if isinstance(batch, torch.Tensor):
+                x = batch
+                y = None
+            elif isinstance(batch, (list, tuple)):
+                x = batch[0]
+                y = batch[1] if len(batch) > 1 else None
+            else:
+                raise ValueError("Batch must be a torch.Tensor or a tuple/list of tensors.")    
+            
             # push batch to compute device
             x = x.to(self.device)
-            y=None
             if y is not None:
                 y = y.long().to(self.device)
-            else:                
-                y = None
 
             # reset encoder and decoder gradients
             optimizer.zero_grad(set_to_none=True)
@@ -161,10 +168,10 @@ class TabDiff:
             raise Exception("either n_samples or label needs to be given")
 
         if label is not None:
+            label = torch.as_tensor(label, dtype=torch.long, device=self.device).reshape(-1)
             n_samples = len(label)
-            label = label.to(device=self.device)
 
-        x_gen, y_gen = self.diffuser.sample_all(n_samples, self.batch_size_sample)
+        x_gen, y_gen = self.diffuser.sample_all(n_samples, self.batch_size_sample, y_conditions=label)
 
         return x_gen, y_gen
     

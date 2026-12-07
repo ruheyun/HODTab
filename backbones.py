@@ -178,7 +178,6 @@ class UNetBackbone(nn.Module):
         
         Args:
             x (torch.Tensor): Input noisy data of shape [batch_size, num_features].
-            cond_emb (torch.Tensor): Conditioning embedding of shape [batch_size, cond_dim].
             
         Returns:
             torch.Tensor: Denoised data (or noise prediction) of shape [batch_size, num_features].
@@ -261,16 +260,16 @@ class DiffSynthesizer(nn.Module):
         else:
             raise ValueError(f"Unknown backbone_type: {backbone_type}")         
     
-    def forward(self, x, timesteps, label=None):
+    def forward(self, x, timesteps, y=None):
         # --- 1. Compute Conditioning Embedding ---
         # [batch_size, cond_embed_dim]
         t_emb = self.time_embed_mlp(timesteps)
         
         # [batch_size, cond_embed_dim]
-        if label is not None:
-            l_emb = self.label_embed(label)
+        if y is not None:
+            assert self.label_embed is not None, "Label embedding is not defined but y is provided."
             # Combine embeddings
-            cond_emb = t_emb + l_emb
+            cond_emb = t_emb + self.label_embed(y)
         else:
             cond_emb = t_emb 
 

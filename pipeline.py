@@ -38,20 +38,28 @@ def main(argv):
     spec = FLAGS.config.data.spec
 
     origin_X, origin_y = get_data(data_name=data_name, rho=rho)
+    full = pd.concat([origin_X, origin_y], axis=1)
 
-    codec = TabCodec(spec, output='frame').fit(origin_X)
+    codec = TabCodec(spec, output='frame').fit(full)
 
-    Z = codec.transform(origin_X)
+    Z = codec.transform(full)
 
-    Z_tensor = torch.tensor(Z.values, dtype=torch.float32)
+    label_col = 'Label'
+    y_codes = Z[label_col].astype(int).to_numpy().reshape(-1)
+    Z_feat = Z.drop(columns=[label_col], axis=1)
 
-    dataset = TensorDataset(Z_tensor)
+    Z_tensor = torch.tensor(Z_feat.to_numpy(), dtype=torch.float32)
+    y_tensor = torch.tensor(y_codes, dtype=torch.long)
+
+    n_classes = int(y_codes.max() + 1)
+    d_in = Z_feat.shape[1]
+    dataset = TensorDataset(Z_tensor, y_tensor)
 
     train_dataloader = DataLoader(dataset=dataset, batch_size=256, shuffle=True)
 
     diff_model = TabDiff(
-        d_in=codec.output_dim,
-        classes=None,
+        d_in=d_in,
+        classes=n_classes,
         batch_size=256,
         batch_size_sample=1000,
         device= 'cuda',
@@ -59,9 +67,16 @@ def main(argv):
 
     diff_model.fit(train_dataloader)
 
-    X, y = diff_model.sample(n_samples=len(origin_X))
+    X_gen, y_gen = diff_model.sample(n_samples=len(origin_X))
 
-    reverse = codec.inverse_transform(X)   
+    if isinstance(X_gen, torch.Tensor):
+        X_gen = X_gen.cpu().numpy()
+
+    Z_feat_gen = pd.DataFrame(X_gen, columns=Z_feat.columns)
+    Z_feat_gen[label_col] = y_gen.cpu().numpy()
+    Z_full = Z_feat_gen[Z.columns]
+
+    reverse = codec.inverse_transform(Z_full)   
 
     out_put = os.path.join('exp', data_name, str(rho), f'results{randomSeed}.json')
 
