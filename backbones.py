@@ -97,13 +97,12 @@ class TransformerBackbone(nn.Module):
         num_layers (int, optional): Number of transformer encoder layers. Defaults to 6.
         dim_feedforward (int, optional): Dimension of the feedforward network model. Defaults to 1024.
     """
-    def __init__(self, num_features, cond_dim, d_model=256, n_head=8, num_layers=6, dim_feedforward=1024):
+    def __init__(self, num_features, out_features, d_model=256, n_head=8, num_layers=6, dim_feedforward=1024):
         super().__init__()
         self.num_features = num_features
+        self.out_features = out_features
         self.d_model = d_model
         self.dim_feedforward = dim_feedforward
-        # Project conditioning embedding to d_model
-        self.cond_proj = nn.Linear(cond_dim, d_model)
         
         self.feature_embed = nn.Linear(1, d_model)
         self.pos_embed = nn.Embedding(num_features, d_model)
@@ -114,33 +113,19 @@ class TransformerBackbone(nn.Module):
         )
         self.transformer_encoder = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
         
-        self.output_proj = nn.Linear(d_model, 1)
+        self.token_proj = nn.Linear(d_model, 1)
+        self.output_proj = nn.Linear(num_features, out_features)
 
-    def forward(self, x, cond_emb):
+    def forward(self, x):
         # x shape: [batch_size, num_features]
-        # cond_emb shape: [batch_size, cond_dim]
+                
+        # Reshape and embed features
+        x_emb = self.feature_embed(x.unsqueeze(-1)) # [batch_size, num_features, d_model]
+        x_emb = x_emb + self.pos_embed.weight.unsqueeze(0)  # Add positional embedding
+        h = self.transformer_encoder(x_emb)  # [batch_size, num_features, d_model]
+        h = self.token_proj(h).squeeze(-1)  # [batch_size, num_features]
         
-        # 1. Project condition to d_model
-        cond_emb_proj = self.cond_proj(cond_emb) # [batch_size, d_model]
-        
-        # 2. Reshape and embed features
-        x = x.unsqueeze(-1)
-        x_emb = self.feature_embed(x) # [batch_size, num_features, d_model]
-        
-        # 3. Add positional embedding
-        pos_emb = self.pos_embed.weight.unsqueeze(0)
-        x_emb = x_emb + pos_emb
-        
-        # 4. Add condition embedding (broadcasted)
-        x_with_cond = x_emb + cond_emb_proj.unsqueeze(1)
-        
-        # 5. Pass through transformer
-        transformer_out = self.transformer_encoder(x_with_cond)
-        
-        # 6. Project back to noise
-        output = self.output_proj(transformer_out)
-        
-        return output.squeeze(-1)
+        return self.output_proj(h)  # [batch_size, out_features]
 
 
 class UNetBackbone(nn.Module):
@@ -154,26 +139,25 @@ class UNetBackbone(nn.Module):
         hidden_dims (list of int, optional): Dimensions of the hidden layers. Defaults to [256, 512].
         activation (callable, optional): Activation function to use. Defaults to nn.SiLU.
     """
-    def __init__(self, num_features, cond_dim, hidden_dims=[256, 512], activation=nn.SiLU):
+    def __init__(self, num_features, out_features, hidden_dims=[256, 512], activation=nn.SiLU):
         super().__init__()
         self.num_features = num_features
+        self.out_features = out_features
         self.hidden_dims = list(hidden_dims)
+        self.activation = activation()
 
         # --- Encoder (Down Path) ---
         self.down_blocks = nn.ModuleList()
-        self.cond_projs = nn.ModuleList()
 
         # in/out dims for down path: [num_features -> h0, h0 -> h1, ...]
         in_dim = num_features
-        for out_dim in self.hidden_dims:
-            self.down_blocks.append(nn.Linear(in_dim, out_dim))
-            self.cond_projs.append(nn.Linear(cond_dim, out_dim))
-            in_dim = out_dim
+        for hdim in self.hidden_dims:
+            self.down_blocks.append(nn.Linear(in_dim, hdim))
+            in_dim = hdim
 
         # --- Bottleneck ---
         bot_dim = self.hidden_dims[-1] if self.hidden_dims else num_features
         self.bottleneck = nn.Linear(bot_dim, bot_dim)
-        self.cond_projs.append(nn.Linear(cond_dim, bot_dim))
 
         # --- Decoder (Up Path) ---
         # Build sequentially so in_dim matches the runtime concatenation (h + skip)
@@ -184,12 +168,11 @@ class UNetBackbone(nn.Module):
             out_dim = self.hidden_dims[i-1] if i > 0 else num_features
             in_dim = h_dim + skip_dim
             self.up_blocks.append(nn.Linear(in_dim, out_dim))
-            self.cond_projs.append(nn.Linear(cond_dim, out_dim))
             h_dim = out_dim  # will be input 'h' width for the next up block
 
-        self.activation = activation()
+        self.output_proj = nn.Linear(num_features, out_features)
 
-    def forward(self, x, cond_emb):
+    def forward(self, x):
         """
         Forward pass for the U-Net backbone.
         
@@ -202,26 +185,22 @@ class UNetBackbone(nn.Module):
         """
         skips = []
         h = x
-        cond_iter = iter(self.cond_projs)
 
         # --- Down Path ---
         for block in self.down_blocks:
-            c = next(cond_iter)(cond_emb)      # [B, out_dim]
-            h = self.activation(block(h) + c)  # [B, out_dim]
+            h = self.activation(block(h))  # [B, out_dim]
             skips.append(h)                    # store activated output
 
         # --- Bottleneck ---
-        c = next(cond_iter)(cond_emb)          # [B, bot_dim]
-        h = self.activation(self.bottleneck(h) + c)
+        h = self.activation(self.bottleneck(h))
 
         # --- Up Path ---
         for block in self.up_blocks:
-            c = next(cond_iter)(cond_emb)      # [B, out_dim]
             skip = skips.pop()                 # matches decoder depth
             h = torch.cat([h, skip], dim=1)    # [B, in_dim]
-            h = self.activation(block(h) + c)  # [B, out_dim]
+            h = self.activation(block(h))  # [B, out_dim]
 
-        return h
+        return self.output_proj(h)
 
 
 class DiffSynthesizer(nn.Module):
@@ -266,8 +245,8 @@ class DiffSynthesizer(nn.Module):
             )
         elif backbone_type == 'transformer':
             self.backbone = TransformerBackbone(
-                num_features=self.dim_input,
-                cond_dim=time_embed_dim,
+                num_features=time_embed_dim,
+                out_features=d_in,
                 d_model=backbone_config.get('d_model', 1024),
                 n_head=backbone_config.get('transformer_n_head', 2),
                 num_layers=backbone_config.get('transformer_num_layers', 2),
@@ -275,8 +254,8 @@ class DiffSynthesizer(nn.Module):
             )
         elif backbone_type == 'unet':
             self.backbone = UNetBackbone(
-                num_features=self.dim_input,
-                cond_dim=time_embed_dim,
+                num_features=time_embed_dim,
+                out_features=d_in,
                 hidden_dims=backbone_config.get('unet_hidden_dims', [256, 512])
             )
         else:
