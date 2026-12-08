@@ -26,11 +26,11 @@ def get_config():
         "MARRIAGE",
         "AGE",
         "PAY_0",
-        "PAY_1",
         "PAY_2",
         "PAY_3",
         "PAY_4",
         "PAY_5",
+        "PAY_6",
     ]
     config.data.y_col = [
         "Label",

@@ -80,7 +80,7 @@ def main(argv):
     Z = codec.transform(full)
 
     y_codes = Z[y_col[0]].astype(int).to_numpy().reshape(-1) if flag else None
-    Z_feat = Z.drop(columns=[y_col[0]], axis=1) if flag else Z
+    Z_feat = Z.drop(columns=[y_col[0]]) if flag else Z
 
 
     Z_tensor = torch.tensor(Z_feat.to_numpy(), dtype=torch.float32)
