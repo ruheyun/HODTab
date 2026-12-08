@@ -13,7 +13,7 @@ def get_base_config():
     training.epoch = 300
     training.num_coder = 'standard'
     training.cat_coder = 'catconverter'
-    training.label_coder = 'ordinal'
+    training.y_coder = 'ordinal'
     
     # sampling
     config.sampling = sampling = ml_collections.ConfigDict()
