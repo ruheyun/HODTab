@@ -127,6 +127,7 @@ def main(argv):
     # })
 
     # reverse.to_csv(f'exp/{data_name}/{str(rho)}/reverse{randomSeed}.csv', index=False, header=True) 
+    os.makedirs(f'exp/{data_name}', exist_ok=True)
     reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
     print(f'Results saved to {out_put}')
 
