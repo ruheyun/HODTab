@@ -10,7 +10,7 @@ def get_data(data_name, **kwargs):
     else:
         raise ValueError('dataset is not support')
 
-def default():
+def default(**kwargs):
     # fetch dataset 
     default_of_credit_card_clients = fetch_ucirepo(id=350) 
     

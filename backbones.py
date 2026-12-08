@@ -267,7 +267,7 @@ class DiffSynthesizer(nn.Module):
         
         # [batch_size, cond_embed_dim]
         if y is not None:
-            assert self.label_embed is not None, "Label embedding is not defined but y is provided."
+            assert hasattr(self, 'label_embed'), "Label embedding is not defined but y is provided."
             # Combine embeddings
             cond_emb = t_emb + self.label_embed(y)
         else:

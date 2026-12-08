@@ -14,7 +14,7 @@ from eval import evaluate
 
     
 FLAGS = flags.FLAGS
-config_flags.DEFINE_config_file("config", 'configs/xor.py', "Training configuration.", lock_config=True)
+config_flags.DEFINE_config_file("config", 'configs/default.py', "Training configuration.", lock_config=True)
 
 
 def write_json(path, value):
@@ -35,7 +35,7 @@ def main(argv):
 
     device = FLAGS.config.device
     data_name = FLAGS.config.data.dataset
-    rho = FLAGS.config.data.rho
+    rho = getattr(FLAGS.config.data, 'rho', None)
     num_cols = FLAGS.config.data.num_cols
     cat_cols = FLAGS.config.data.cat_cols
     y_col = FLAGS.config.data.y_col
@@ -66,15 +66,15 @@ def main(argv):
 
     origin_X, origin_y = get_data(data_name=data_name, rho=rho)
 
-    assert origin_y is not None ^ y_col is not None, "y is error"
+    assert (origin_y is not None) == (y_col is not None), "y is error"
 
     if origin_y is not None:
         flag = True
     else:
         flag = False
 
-    full = pd.concat([origin_X, origin_y], axis=1)
-    
+    full = pd.concat([origin_X, origin_y], axis=1) if flag else origin_X
+
     codec = TabCodec(spec, output='frame').fit(full)
 
     Z = codec.transform(full)
@@ -103,7 +103,10 @@ def main(argv):
 
     diff_model.fit(train_dataloader)
 
-    X_gen, y_gen = diff_model.sample(n_samples=len(origin_X))
+    if flag:
+        X_gen, y_gen = diff_model.sample(label=y_tensor)
+    else:
+        X_gen, y_gen = diff_model.sample(n_samples=len(origin_X))
 
     if isinstance(X_gen, torch.Tensor):
         X_gen = X_gen.cpu().numpy()
@@ -117,13 +120,14 @@ def main(argv):
 
     out_put = os.path.join('exp', data_name, str(rho), f'results{randomSeed}.json')
 
-    result = evaluate(reverse, rho)
+    # result = evaluate(reverse, rho)
 
-    write_json(out_put, {
-        **result,
-    })
+    # write_json(out_put, {
+    #     **result,
+    # })
 
-    reverse.to_csv(f'exp/{data_name}/{str(rho)}/reverse{randomSeed}.csv', index=False, header=True) 
+    # reverse.to_csv(f'exp/{data_name}/{str(rho)}/reverse{randomSeed}.csv', index=False, header=True) 
+    reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
     print(f'Results saved to {out_put}')
 
 
