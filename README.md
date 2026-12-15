@@ -13,4 +13,6 @@ pip install tqdm
 pip install ucimlrepo
 
 pip install ml-collections
+
+pip install sdmetrics
 ```
