@@ -36,6 +36,29 @@ class SinusoidalPositionEmbeddings(nn.Module):
         return embeddings
 
 
+class CrossNetwork(nn.Module):
+    """
+    Cross Network for feature interactions.
+    
+    Args:
+        dim (int): The dimension of the input features.
+        num_layers (int): Number of cross layers.
+    """
+    def __init__(self, dim, num_layers=3):
+        super().__init__()
+        self.num_layers = num_layers
+        self.layers = nn.ModuleList([
+            nn.Linear(dim, dim) for _ in range(num_layers)
+        ])
+
+    def forward(self, x):
+        x0 = x
+        for layer in self.layers:
+            x = x0 * layer(x) + x
+
+        return x
+
+
 class ResidualBlock(nn.Module):
     """A simple residual block for the MLP."""
     def __init__(self, hidden_dim):
@@ -61,8 +84,9 @@ class MLPBackbone(nn.Module):
         hidden_dim (int, optional): Hidden layer dimension. Defaults to 256.
         num_blocks (int, optional): Number of residual blocks. Defaults to 4.
     """
-    def __init__(self, num_features, out_features, hidden_dim=256, num_blocks=4):
+    def __init__(self, num_features, out_features, hidden_dim=256, num_blocks=4, cross_num_layers=0):
         super().__init__()
+        self.cross_num_layers = cross_num_layers
         
         # Input projection now takes features + condition embedding
         self.input_proj = nn.Linear(num_features, hidden_dim)
@@ -70,8 +94,16 @@ class MLPBackbone(nn.Module):
         self.blocks = nn.ModuleList([
             ResidualBlock(hidden_dim) for _ in range(num_blocks)
         ])
+
+        #
+        self.cross_net = (
+            CrossNetwork(num_features, cross_num_layers)
+            if cross_num_layers > 0 else None
+        )
+
+        out_dim = hidden_dim + (num_features if cross_num_layers > 0 else 0)
         
-        self.output_proj = nn.Linear(hidden_dim, out_features)
+        self.output_proj = nn.Linear(out_dim, out_features)
 
     def forward(self, x):
         # x shape: [batch_size, num_features]
@@ -80,10 +112,12 @@ class MLPBackbone(nn.Module):
 
         for block in self.blocks:
             h = block(h)
-            
-        output = self.output_proj(h)
 
-        return output
+        if self.cross_net is not None:
+            h_cross = self.cross_net(x)
+            h = torch.cat([h, h_cross], dim=-1)
+
+        return self.output_proj(h)
 
 
 class TransformerBackbone(nn.Module):
@@ -240,7 +274,8 @@ class DiffSynthesizer(nn.Module):
                 num_features=time_embed_dim,
                 out_features=d_in,
                 hidden_dim=backbone_config.get('mlp_hidden_dim', 128),
-                num_blocks=backbone_config.get('mlp_num_residual_blocks', 2)
+                num_blocks=backbone_config.get('mlp_num_residual_blocks', 2),
+                cross_num_layers=backbone_config.get('cross_num_layers', 0),
             )
         elif backbone_type == 'transformer':
             self.backbone = TransformerBackbone(

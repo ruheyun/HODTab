@@ -14,7 +14,7 @@ from eval import evaluate
 
     
 FLAGS = flags.FLAGS
-config_flags.DEFINE_config_file("config", 'configs/default.py', "Training configuration.", lock_config=True)
+config_flags.DEFINE_config_file("config", 'configs/xor.py', "Training configuration.", lock_config=True)
 
 
 def write_json(path, value):
@@ -99,6 +99,8 @@ def main(argv):
         batch_size=batch_size,
         batch_size_sample=batch_size_sample,
         device=device,
+        backbone_type=FLAGS.config.model.backbone,
+        backbone_config=FLAGS.config.model,
     )
 
     diff_model.fit(train_dataloader)
@@ -120,15 +122,15 @@ def main(argv):
 
     out_put = os.path.join('exp', data_name, str(rho), f'results{randomSeed}.json')
 
-    # result = evaluate(reverse, rho)
+    result = evaluate(reverse, rho)
 
-    # write_json(out_put, {
-    #     **result,
-    # })
+    write_json(out_put, {
+        **result,
+    })
 
-    # reverse.to_csv(f'exp/{data_name}/{str(rho)}/reverse{randomSeed}.csv', index=False, header=True) 
+    reverse.to_csv(f'exp/{data_name}/{str(rho)}/reverse{randomSeed}.csv', index=False, header=True) 
     os.makedirs(f'exp/{data_name}', exist_ok=True)
-    reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
+    # reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
     print(f'Results saved to {out_put}')
 
 

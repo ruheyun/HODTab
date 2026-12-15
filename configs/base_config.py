@@ -27,6 +27,8 @@ def get_base_config():
 
     # model
     config.model = model = ml_collections.ConfigDict()
+    model.backbone = 'mlp'
+    model.cross_num_layers = 0
     
     # optimization
     config.optim = optim = ml_collections.ConfigDict()

@@ -6,9 +6,10 @@ def get_config():
     config.seed = 2026
 
     config.training.epoch = 100
+    config.model.cross_num_layers = 0
 
     config.data.dataset = "xor"
-    config.data.rho = 1
+    config.data.rho = 0.6
 
     config.data.num_cols = None
     config.data.cat_cols = [
