@@ -15,4 +15,6 @@ pip install ucimlrepo
 pip install ml-collections
 
 pip install sdmetrics
+
+pip install opacus
 ```
