@@ -20,12 +20,16 @@ class TabDiff:
             device: str = 'cpu',
             num_epochs: int = 100,
             learning_rate: float = 1e-4,
+            optimizer_type: str = 'adamw',
+            weight_decay: float = 0,
             batch_size: int = 128,
             batch_size_sample: int | None = None,
             backbone_type: str = 'mlp',
             backbone_config: dict | None = None,
         ):
         self.learning_rate = learning_rate
+        self.optimizer_type = optimizer_type
+        self.weight_decay = weight_decay
         self.device = device
         self.num_epochs = num_epochs
         self.batch_size = batch_size
@@ -52,8 +56,19 @@ class TabDiff:
             device=device,
         )
 
-        # init the adam model optimizer
-        self.optimizer = optim.AdamW(self.diffuser.parameters(), lr=self.learning_rate)
+        # init the model optimizer
+        if optimizer_type.lower() == 'adamw':
+            optimizer_cls = optim.AdamW
+        elif optimizer_type.lower() == 'adam':
+            optimizer_cls = optim.Adam
+        else:
+            raise ValueError(f"Unknown optimizer_type: {optimizer_type}")
+
+        self.optimizer = optimizer_cls(
+            self.diffuser.parameters(),
+            lr=self.learning_rate,
+            weight_decay=weight_decay,
+        )
 
         # init the cosine learning rate scheduler
         self.lr_scheduler = CosineAnnealingLR(self.optimizer, T_max=self.num_epochs)

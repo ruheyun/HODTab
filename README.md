@@ -17,4 +17,8 @@ pip install ml-collections
 pip install sdmetrics
 
 pip install opacus
+
+pip install xgboost
+
+
 ```

@@ -19,6 +19,12 @@ def get_base_config():
     config.sampling = sampling = ml_collections.ConfigDict()
     sampling.batch_size = 1000
 
+    # diffusion
+    config.diffusion = diffusion = ml_collections.ConfigDict()
+    diffusion.num_steps = 1000
+    diffusion.scheduler = 'linear'
+    diffusion.timestep_emb_dim = 64
+
     # evaluation
     config.eval = evaluate = ml_collections.ConfigDict()
 
@@ -28,7 +34,6 @@ def get_base_config():
     # model
     config.model = model = ml_collections.ConfigDict()
     model.backbone = 'mlp'
-    model.cross_num_layers = 0
     
     # optimization
     config.optim = optim = ml_collections.ConfigDict()

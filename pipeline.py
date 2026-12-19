@@ -14,7 +14,7 @@ from eval import evaluate
 
     
 FLAGS = flags.FLAGS
-config_flags.DEFINE_config_file("config", 'configs/xor.py', "Training configuration.", lock_config=True)
+config_flags.DEFINE_config_file("config", 'configs/default.py', "Training configuration.", lock_config=True)
 
 
 def write_json(path, value):
@@ -35,15 +35,21 @@ def main(argv):
 
     device = FLAGS.config.device
     data_name = FLAGS.config.data.dataset
-    rho = getattr(FLAGS.config.data, 'rho', None)
     num_cols = FLAGS.config.data.num_cols
     cat_cols = FLAGS.config.data.cat_cols
     y_col = FLAGS.config.data.y_col
     batch_size = FLAGS.config.training.batch_size
+    num_epochs = FLAGS.config.training.epoch
     num_coder = FLAGS.config.training.num_coder
     cat_coder = FLAGS.config.training.cat_coder
     y_coder = FLAGS.config.training.y_coder
+    learning_rate = FLAGS.config.optim.lr
+    optimizer_type = FLAGS.config.optim.optimizer
+    weight_decay = FLAGS.config.optim.weight_decay
     batch_size_sample = FLAGS.config.sampling.batch_size
+    timestep_emb_dim = FLAGS.config.diffusion.timestep_emb_dim
+    diffusion_total_steps = FLAGS.config.diffusion.num_steps
+    diffusion_scheduler = FLAGS.config.diffusion.scheduler
 
     spec = []
     if num_cols is not None:
@@ -64,7 +70,7 @@ def main(argv):
         ]
         spec += y_spec
 
-    origin_X, origin_y = get_data(data_name=data_name, rho=rho)
+    origin_X, origin_y = get_data(data_name=data_name)
 
     assert (origin_y is not None) == (y_col is not None), "y is error"
 
@@ -96,9 +102,16 @@ def main(argv):
     diff_model = TabDiff(
         d_in=d_in,
         classes=n_classes,
+        timestep_emb_dim=timestep_emb_dim,
+        diffusion_total_steps=diffusion_total_steps,
+        diffusion_scheduler=diffusion_scheduler,
+        device=device,
+        num_epochs=num_epochs,
+        learning_rate=learning_rate,
+        optimizer_type=optimizer_type,
+        weight_decay=weight_decay,
         batch_size=batch_size,
         batch_size_sample=batch_size_sample,
-        device=device,
         backbone_type=FLAGS.config.model.backbone,
         backbone_config=FLAGS.config.model,
     )
@@ -120,17 +133,9 @@ def main(argv):
 
     reverse = codec.inverse_transform(Z_full)   
 
-    out_put = os.path.join('exp', data_name, str(rho), f'results{randomSeed}.json')
+    out_put = os.path.join('exp', data_name, f'results{randomSeed}.json')
 
-    result = evaluate(reverse, rho)
-
-    write_json(out_put, {
-        **result,
-    })
-
-    reverse.to_csv(f'exp/{data_name}/{str(rho)}/reverse{randomSeed}.csv', index=False, header=True) 
-    os.makedirs(f'exp/{data_name}', exist_ok=True)
-    # reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
+    reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
     print(f'Results saved to {out_put}')
 
 

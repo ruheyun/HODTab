@@ -4,6 +4,89 @@ from scipy.stats import wasserstein_distance
 from scipy.spatial.distance import jensenshannon
 from pprint import pprint
 from sdmetrics.reports.single_table import QualityReport
+from xgboost import XGBClassifier, XGBRegressor
+from sklearn.metrics import classification_report, accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
+from sklearn.metrics import explained_variance_score, mean_squared_error, mean_absolute_error, r2_score
+
+
+def tstr(pt=None, task=None):
+    if task not in ("binary", "multiclass", "regression"):
+        raise ValueError("task is error")
+
+    train_data = 0
+    val_data = 0
+    test_data = 0
+
+    if task == 'binary':
+        params = dict(
+            objective="binary:logistic",
+            eval_metric="logloss",
+        )
+        ModelCls = XGBClassifier
+    elif task == 'multiclass':
+        params = dict(
+            objective="multi:softprob",
+            num_class=3,
+            eval_metric="mlogloss",
+        )
+        ModelCls = XGBClassifier
+    else:
+        params = dict(
+            objective="reg:squarederror",
+            eval_metric="rmse",
+        )
+        ModelCls = XGBRegressor
+
+    params.setdefault("n_estimators", 200)
+    params.setdefault("max_depth", 10)
+    params.setdefault("learning_rate", 0.1)
+    params.setdefault("subsample", 0.9)
+    params.setdefault("colsample_bytree", 0.9)
+    params.setdefault("early_stopping_rounds", 50)
+    params.setdefault("random_state", 42)
+
+    model  = ModelCls(**params)
+    model.fit(
+        X_train, y_train,
+        eval_set=[(X_val, y_val)],
+        verbose=False,
+    )
+
+    metrics = {}
+    if task == "binary":
+        preds = model.predict(X_test)
+        probs = model.predict_proba(X_test)[:, 1]
+        metrics["accuracy"] = accuracy_score(y_test, preds)
+        metrics["f1"] = f1_score(y_test, preds, average="binary")
+        try:
+            metrics["auc"] = roc_auc_score(y_test, probs)
+        except ValueError:
+            metrics["auc"] = None            # y 非 0/1 编码时跳过
+    elif task == "multiclass":
+        preds = model.predict(X_test)
+        probs = model.predict_proba(X_test)
+        metrics["accuracy"] = accuracy_score(y_test, preds)
+        metrics["f1_macro"] = f1_score(y_test, preds, average="macro")
+        try:
+            metrics["auc_ovr_macro"] = roc_auc_score(
+                y_test, probs, multi_class="ovr", average="macro"
+            )
+        except ValueError:
+            metrics["auc_ovr_macro"] = None  # y 非 0..n-1 编码时跳过
+    else:
+        preds = model.predict(X_test)
+        metrics["rmse"] = float(np.sqrt(mean_squared_error(y_test, preds)))
+        metrics["mae"] = mean_absolute_error(y_test, preds)
+        metrics["r2"] = r2_score(y_test, preds)
+
+    return dict(
+        task=task,
+        model=model,
+        metrics=metrics,
+        best_iteration=getattr(model, "best_iteration", None),
+        best_score=getattr(model, "best_score", None),
+        history=model.evals_result(),
+    )
 
 
 # Wasserstein Distance
