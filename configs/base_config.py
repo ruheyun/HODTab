@@ -30,6 +30,7 @@ def get_base_config():
 
     # data
     config.data = data = ml_collections.ConfigDict()
+    data.is_regression = False
 
     # model
     config.model = model = ml_collections.ConfigDict()
