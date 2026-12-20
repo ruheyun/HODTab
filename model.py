@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import torch
 from tqdm import tqdm
+from pathlib import Path
 from diffusion import GaussianDiffusion
 from backbones import DiffSynthesizer
 from torch.optim.lr_scheduler import CosineAnnealingLR
@@ -13,7 +14,7 @@ class TabDiff:
     def __init__(
             self,
             d_in,
-            classes=None,
+            n_classes=None,
             timestep_emb_dim: int = 64,
             diffusion_total_steps: int = 1000,
             diffusion_scheduler: str = 'linear',
@@ -27,18 +28,25 @@ class TabDiff:
             backbone_type: str = 'mlp',
             backbone_config: dict | None = None,
         ):
+        self.d_in = d_in
+        self.n_classes = n_classes
+        self.timestep_emb_dim = timestep_emb_dim
+        self.diffusion_total_steps = diffusion_total_steps
+        self.diffusion_scheduler = diffusion_scheduler
         self.learning_rate = learning_rate
         self.optimizer_type = optimizer_type
         self.weight_decay = weight_decay
         self.device = device
         self.num_epochs = num_epochs
         self.batch_size = batch_size
-        self.batch_size_sample = batch_size_sample  # default sample batch size same as training batch size
+        self.batch_size_sample = batch_size_sample
+        self.backbone_type = backbone_type
+        self.backbone_config = backbone_config
 
         # init the synthesizer model
         self.synthesizer = DiffSynthesizer(
             d_in=d_in,
-            n_classes=classes,
+            n_classes=n_classes,
             time_embed_dim=timestep_emb_dim,
             backbone_type=backbone_type,
             backbone_config=backbone_config,
@@ -190,3 +198,79 @@ class TabDiff:
 
         return x_gen, y_gen
     
+    def save(self, checkpoint_path, log_path):
+        checkpoint_path = Path(checkpoint_path)
+        log_path = Path(log_path)
+        checkpoint_path.mkdir(parents=True, exist_ok=True)
+        log_path.mkdir(parents=True, exist_ok=True)
+
+        if self.backbone_config is None:
+            backbone_config = None
+        elif hasattr(self.backbone_config, 'to_dict'):
+            backbone_config = self.backbone_config.to_dict()
+        else:
+            backbone_config = dict(self.backbone_config)
+
+        checkpoint = {
+            'model_state_dict': self.diffuser._denoise_fn.state_dict(),
+            'model_params': {
+                'd_in': self.d_in,
+                'n_classes': self.n_classes,
+                'time_embed_dim': self.timestep_emb_dim,
+                'backbone_type': self.backbone_type,
+                'backbone_config': backbone_config,
+                'batch_size_sample': self.batch_size_sample,
+            },
+            'diffusion_params': {
+                'num_timesteps': self.diffusion_total_steps,
+                'scheduler': self.diffusion_scheduler,
+            },
+            'train_params': {
+                'epochs': self.num_epochs,
+                'lr': self.learning_rate,
+                'optimizer_type': self.optimizer_type,
+                'weight_decay': self.weight_decay,
+                'batch_size': self.batch_size,
+            },
+        }
+
+        torch.save(checkpoint, checkpoint_path / 'checkpoint.pt')
+
+        self.epoch_loss_history.to_csv(log_path / 'epoch_loss.csv', index=False)
+        self.step_loss_history.to_csv(log_path / 'step_loss.csv', index=False)
+
+    @classmethod
+    def load(cls, checkpoint_path, device=None, **overrides):
+        checkpoint_path = Path(checkpoint_path)
+        if checkpoint_path.is_dir():
+            checkpoint_path = checkpoint_path / 'checkpoint.pt'
+
+        device = device or 'cpu'
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
+
+        model_params = checkpoint['model_params']
+        diffusion_params = checkpoint['diffusion_params']
+        train_params = checkpoint['train_params']
+
+        kwargs = {
+            'd_in': model_params['d_in'],
+            'n_classes': model_params['n_classes'],
+            'timestep_emb_dim': model_params.get('time_embed_dim', 64),
+            'diffusion_total_steps': diffusion_params['num_timesteps'],
+            'diffusion_scheduler': diffusion_params['scheduler'],
+            'device': device,
+            'num_epochs': train_params.get('epochs', 100),
+            'learning_rate': train_params.get('lr', 1e-4),
+            'optimizer_type': train_params.get('optimizer_type', 'adamw'),
+            'weight_decay': train_params.get('weight_decay', 0),
+            'batch_size': train_params.get('batch_size', 128),
+            'batch_size_sample': model_params.get('batch_size_sample'),
+            'backbone_type': model_params['backbone_type'],
+            'backbone_config': model_params.get('backbone_config'),
+        }
+        kwargs.update(overrides)
+
+        model = cls(**kwargs)
+        model.diffuser._denoise_fn.load_state_dict(checkpoint['model_state_dict'])
+        return model
+

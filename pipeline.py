@@ -109,7 +109,7 @@ def main(argv):
 
     diff_model = TabDiff(
         d_in=d_in,
-        classes=n_classes,
+        n_classes=n_classes,
         timestep_emb_dim=timestep_emb_dim,
         diffusion_total_steps=diffusion_total_steps,
         diffusion_scheduler=diffusion_scheduler,
