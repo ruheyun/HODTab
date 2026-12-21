@@ -45,8 +45,8 @@ def get_base_config():
     finetuning.batch_size = 512
     finetuning.epoch = 20
     finetuning.epsilon = 1.0
-    finetuning.max_grad_norm = 1.0
     finetuning.delta = 1e-5
+    finetuning.max_grad_norm = 1.0
     
     # sampling
     config.sampling = sampling = ml_collections.ConfigDict()

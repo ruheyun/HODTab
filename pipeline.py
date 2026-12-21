@@ -70,7 +70,7 @@ def encode_frame(cfg, codec, df, batch_size):
     }
 
 
-def build_model(cfg, data, stage_cfg):
+def build_model(cfg, data, stage_cfg, dp_enabled=False):
     return TabDiff(
         d_in=data['d_in'],
         n_classes=data['n_classes'],
@@ -86,6 +86,10 @@ def build_model(cfg, data, stage_cfg):
         batch_size_sample=cfg.sampling.batch_size,
         backbone_type=cfg.model.backbone,
         backbone_config=cfg.model,
+        dp_enabled=dp_enabled,
+        target_epsilon=cfg.finetuning.epsilon,
+        delta=cfg.finetuning.delta,
+        max_grad_norm=cfg.finetuning.max_grad_norm,
     )
 
 
@@ -143,9 +147,13 @@ def main(argv):
                 batch_size=cfg.finetuning.batch_size,
                 learning_rate=cfg.optim.lr,
                 weight_decay=cfg.optim.weight_decay,
+                dp_enabled=cfg.dp_enabled,
+                target_epsilon=cfg.finetuning.epsilon,
+                delta=cfg.finetuning.delta,
+                max_grad_norm=cfg.finetuning.max_grad_norm,
             )
         else:
-            model = build_model(cfg, data, cfg.finetuning)
+            model = build_model(cfg, data, cfg.finetuning, dp_enabled=cfg.dp_enabled)
 
         model.fit(data['train_loader'])
 

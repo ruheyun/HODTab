@@ -8,6 +8,7 @@ from backbones import DiffSynthesizer
 from torch.optim.lr_scheduler import CosineAnnealingLR
 import torch.nn as nn
 import torch.optim as optim
+from opacus import PrivacyEngine
 
 
 class TabDiff:
@@ -27,6 +28,10 @@ class TabDiff:
             batch_size_sample: int | None = None,
             backbone_type: str = 'mlp',
             backbone_config: dict | None = None,
+            dp_enabled: bool = False,
+            target_epsilon: float = 1.0,
+            delta: float = 1e-5,
+            max_grad_norm: float = 1.0,
         ):
         self.d_in = d_in
         self.n_classes = n_classes
@@ -42,6 +47,10 @@ class TabDiff:
         self.batch_size_sample = batch_size_sample
         self.backbone_type = backbone_type
         self.backbone_config = backbone_config
+        self.dp_enabled = dp_enabled
+        self.max_grad_norm = max_grad_norm
+        self.delta = delta
+        self.target_epsilon = target_epsilon
 
         # init the synthesizer model
         self.synthesizer = DiffSynthesizer(
@@ -93,6 +102,9 @@ class TabDiff:
             train_dataloader (DataLoader): PyTorch DataLoader containing training data
         """
 
+        if self.dp_enabled:
+            train_dataloader = self._setup_dp(train_dataloader)
+
         # init the training progress bar
         pbar = tqdm(iterable=range(self.num_epochs), position=0, leave=True)
 
@@ -110,6 +122,29 @@ class TabDiff:
 
             # save training history
             self.epoch_loss_history.loc[len(self.epoch_loss_history)] = {'epoch': epoch + 1, 'loss': loss}
+
+        if self.dp_enabled:
+            self.epsilon = self.privacy_engine.get_epsilon(delta=self.delta)
+
+    def _setup_dp(self, train_dataloader):
+        privacy_engine = PrivacyEngine()
+
+        self.diffuser, self.optimizer, train_dataloader = privacy_engine.make_private_with_epsilon(
+            module=self.diffuser,
+            optimizer=self.optimizer,
+            data_loader=train_dataloader,
+            epochs=self.num_epochs,
+            target_epsilon=self.target_epsilon,
+            target_delta=self.delta,
+            max_grad_norm=self.max_grad_norm,
+        )
+
+        self.diffuser.compute_loss = self.diffusion._module.compute_loss
+        # the scheduler must track the wrapped optimizer
+        self.lr_scheduler = CosineAnnealingLR(self.optimizer, T_max=self.num_epochs)
+        self.privacy_engine = privacy_engine
+
+        return train_dataloader
 
     def train_epoch(
             self,
@@ -231,6 +266,10 @@ class TabDiff:
                 'optimizer_type': self.optimizer_type,
                 'weight_decay': self.weight_decay,
                 'batch_size': self.batch_size,
+                'dp_enabled': self.dp_enabled,
+                'target_epsilon': self.target_epsilon,
+                'delta': self.delta,
+                'max_grad_norm': self.max_grad_norm,
             },
         }
 
@@ -267,6 +306,10 @@ class TabDiff:
             'batch_size_sample': model_params.get('batch_size_sample'),
             'backbone_type': model_params['backbone_type'],
             'backbone_config': model_params.get('backbone_config'),
+            'dp_enabled': train_params.get('dp_enabled', False),
+            'target_epsilon': train_params.get('target_epsilon', 1.0),
+            'delta': train_params.get('delta', 1e-5),
+            'max_grad_norm': train_params.get('max_grad_norm', 1.0),
         }
         kwargs.update(overrides)
 
