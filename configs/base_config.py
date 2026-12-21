@@ -11,7 +11,7 @@ def get_base_config():
     config.training = training = ml_collections.ConfigDict()
     training.batch_size = 256
     training.epoch = 300
-    training.num_coder = 'standard'
+    training.num_coder = 'minmax'
     training.cat_coder = 'catconverter'
     training.y_coder = 'ordinal'
     
