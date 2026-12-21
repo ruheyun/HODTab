@@ -1,20 +1,17 @@
-import pandas as pd
-import numpy as np
-import torch
 import json
-import os
+import numpy as np
+import pandas as pd
+import torch
 from pathlib import Path
 from tabcodec import TabCodec, ColumnSpec
-from model import TabDiff
 from torch.utils.data import DataLoader, TensorDataset
 from data import prepare_data, load_data
 from absl import flags, app
 from ml_collections.config_flags import config_flags
-from utils import RunPaths
-from eval import evaluate
 
-    
+
 FLAGS = flags.FLAGS
+flags.DEFINE_string('mode', 'pretrain', 'Which stage to run: pretrain or finetune.')
 config_flags.DEFINE_config_file("config", 'configs/default.py', "Training configuration.", lock_config=True)
 
 
@@ -24,127 +21,103 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + '\n')
 
 
-def main(argv):
-
-    randomSeed = FLAGS.config.seed
-    torch.manual_seed(randomSeed)
-    torch.cuda.manual_seed(randomSeed)
-    torch.cuda.manual_seed_all(randomSeed) 
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False
-    np.random.seed(randomSeed)
-
-    device = FLAGS.config.device
-    data_name = FLAGS.config.data.dataset
-    num_cols = FLAGS.config.data.num_cols
-    cat_cols = FLAGS.config.data.cat_cols
-    y_col = FLAGS.config.data.y_col
-    is_regression = FLAGS.config.data.is_regression
-    batch_size = FLAGS.config.training.batch_size
-    num_epochs = FLAGS.config.training.epoch
-    num_coder = FLAGS.config.training.num_coder
-    cat_coder = FLAGS.config.training.cat_coder
-    y_coder = FLAGS.config.training.y_coder
-    learning_rate = FLAGS.config.optim.lr
-    optimizer_type = FLAGS.config.optim.optimizer
-    weight_decay = FLAGS.config.optim.weight_decay
-    batch_size_sample = FLAGS.config.sampling.batch_size
-    timestep_emb_dim = FLAGS.config.diffusion.timestep_emb_dim
-    diffusion_total_steps = FLAGS.config.diffusion.num_steps
-    diffusion_scheduler = FLAGS.config.diffusion.scheduler
-
+def build_spec(cfg):
     spec = []
-    if num_cols is not None:
-        num_spec = [
-            ColumnSpec(col, kind="numeric", coder=num_coder)
-            for col in num_cols
+
+    if cfg.data.num_cols is not None:
+        spec += [
+            ColumnSpec(col, kind="numeric", coder=cfg.training.num_coder)
+            for col in cfg.data.num_cols
         ]
-        spec += num_spec
-    if cat_cols is not None:
-        cat_spec = [
-            ColumnSpec(col, kind="categorical", coder=cat_coder)
-            for col in cat_cols
+
+    if cfg.data.cat_cols is not None:
+        spec += [
+            ColumnSpec(col, kind="categorical", coder=cfg.training.cat_coder)
+            for col in cfg.data.cat_cols
         ]
-        spec += cat_spec
-    if y_col is not None:
-        y_spec = [
-            ColumnSpec(y_col[0], kind="categorical", coder=y_coder)
+
+    if cfg.data.y_col is not None:
+        spec += [
+            ColumnSpec(cfg.data.y_col[0], kind="categorical", coder=cfg.training.y_coder)
         ]
-        spec += y_spec
 
-    prepare_data(data_name=data_name, is_regression=is_regression)
-    splits = load_data(data_name)
+    return spec
 
-    train_df = splits['train']
-    val_df = splits['val']
-    test_df = splits['test']
 
-    flag = y_col is not None
-    y_name = y_col[0] if flag else None
+def encode_frame(cfg, codec, df):
+    flag = cfg.data.y_col is not None
+    y_name = cfg.data.y_col[0] if flag else None
 
-    if flag:
-        assert y_name in train_df.columns, f"y column {y_name} not found in training data"
-        assert y_name in val_df.columns, f"y column {y_name} not found in val data"
-        assert y_name in test_df.columns, f"y column {y_name} not found in test data"
+    Z = codec.transform(df)
 
-    # fit the codec on the training split only, then apply it to train/test
-    codec = TabCodec(spec, output='frame').fit(train_df)
-
-    Z_train = codec.transform(train_df)
-
-    y_codes = Z_train[y_name].astype(int).to_numpy().reshape(-1) if flag else None
-    Z_feat = Z_train.drop(columns=[y_name]) if flag else Z_train
+    y_codes = Z[y_name].astype(int).to_numpy().reshape(-1) if flag else None
+    Z_feat = Z.drop(columns=[y_name]) if flag else Z
 
     Z_tensor = torch.tensor(Z_feat.to_numpy(), dtype=torch.float32)
     y_tensor = torch.tensor(y_codes, dtype=torch.long) if flag else None
 
     n_classes = int(y_codes.max() + 1) if flag else None
-    assert n_classes == FLAGS.config.data.n_classes, "n_classes is error"
-
     d_in = Z_feat.shape[1]
 
     dataset = TensorDataset(Z_tensor, y_tensor) if flag else TensorDataset(Z_tensor)
+    train_loader = DataLoader(dataset=dataset, batch_size=cfg.training.batch_size, shuffle=True)
 
-    train_dataloader = DataLoader(dataset=dataset, batch_size=batch_size, shuffle=True)
+    return {
+        'train_loader': train_loader,
+        'd_in': d_in,
+        'n_classes': n_classes,
+    }
 
-    diff_model = TabDiff(
-        d_in=d_in,
-        n_classes=n_classes,
-        timestep_emb_dim=timestep_emb_dim,
-        diffusion_total_steps=diffusion_total_steps,
-        diffusion_scheduler=diffusion_scheduler,
-        device=device,
-        num_epochs=num_epochs,
-        learning_rate=learning_rate,
-        optimizer_type=optimizer_type,
-        weight_decay=weight_decay,
-        batch_size=batch_size,
-        batch_size_sample=batch_size_sample,
-        backbone_type=FLAGS.config.model.backbone,
-        backbone_config=FLAGS.config.model,
-    )
 
-    diff_model.fit(train_dataloader)
+def get_target_df(cfg, public_train_df):
+    private_path = getattr(cfg.data, 'private_path', None)
+    if private_path is None:
+        # TODO: replace with the private data loader once it is available
+        return public_train_df
+    return pd.read_csv(private_path)
 
-    if flag:
-        X_gen, y_gen = diff_model.sample(label=y_tensor)
+
+def main(argv):
+    cfg = FLAGS.config
+    mode = FLAGS.mode
+
+    randomSeed = cfg.seed
+    torch.manual_seed(randomSeed)
+    torch.cuda.manual_seed(randomSeed)
+    torch.cuda.manual_seed_all(randomSeed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    np.random.seed(randomSeed)
+
+    data_name = cfg.data.dataset
+
+    spec = build_spec(cfg)
+
+    prepare_data(data_name=data_name, is_regression=cfg.data.is_regression)
+    splits = load_data(data_name)
+    public_train_df = splits['train']
+
+    # The codec is always fit on the public training data.
+    codec = TabCodec(spec, output='frame').fit(public_train_df)
+
+    if mode == 'pretrain':
+        target_df = public_train_df
+    elif mode == 'finetune':
+        target_df = get_target_df(cfg, public_train_df)
     else:
-        X_gen, y_gen = diff_model.sample(n_samples=len(train_df))
+        raise ValueError(f'Unknown mode: {mode}')
 
-    if isinstance(X_gen, torch.Tensor):
-        X_gen = X_gen.cpu().numpy()
+    data = encode_frame(cfg, codec, target_df)
 
-    Z_feat_gen = pd.DataFrame(X_gen, columns=Z_feat.columns)
-    if flag:
-        Z_feat_gen[y_name] = y_gen.cpu().numpy()
-    Z_full = Z_feat_gen[Z_train.columns]
+    if mode == 'pretrain' and cfg.data.y_col is not None:
+        assert data['n_classes'] == cfg.data.n_classes, "n_classes is error"
 
-    reverse = codec.inverse_transform(Z_full)   
-
-    out_put = os.path.join('exp', data_name, f'results{randomSeed}.json')
-
-    reverse.to_csv(f'exp/{data_name}/reverse{randomSeed}.csv', index=False, header=True) 
-    print(f'Results saved to {out_put}')
+    if mode == 'pretrain':
+        from pretrain import pretrain
+        pretrain(data, cfg)
+    else:
+        from finetune import finetune
+        finetune(data, cfg)
 
 
 if __name__ == '__main__':
