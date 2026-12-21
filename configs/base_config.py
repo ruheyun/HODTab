@@ -6,31 +6,18 @@ def get_base_config():
     config = ml_collections.ConfigDict()
     config.seed = 2026
     config.device = torch.device('cuda:0') if torch.cuda.is_available() else torch.device('cpu')
-    
-    # training
-    config.training = training = ml_collections.ConfigDict()
-    training.batch_size = 256
-    training.epoch = 300
-    training.num_coder = 'minmax'
-    training.cat_coder = 'catconverter'
-    training.y_coder = 'ordinal'
-    
-    # sampling
-    config.sampling = sampling = ml_collections.ConfigDict()
-    sampling.batch_size = 1000
-
-    # diffusion
-    config.diffusion = diffusion = ml_collections.ConfigDict()
-    diffusion.num_steps = 1000
-    diffusion.scheduler = 'linear'
-    diffusion.timestep_emb_dim = 64
-
-    # evaluation
-    config.eval = evaluate = ml_collections.ConfigDict()
+    config.pretraining_enabled = True
+    config.finetuning_enabled = True
+    config.generation_enabled = True
+    config.evaluation_enabled = True
+    config.dp_enabled = True
 
     # data
     config.data = data = ml_collections.ConfigDict()
     data.is_regression = False
+    data.num_coder = 'minmax'
+    data.cat_coder = 'catconverter'
+    data.y_coder = 'ordinal'
 
     # model
     config.model = model = ml_collections.ConfigDict()
@@ -42,7 +29,34 @@ def get_base_config():
     optim.optimizer = 'AdamW'
     optim.lr = 1e-4
 
+    # diffusion
+    config.diffusion = diffusion = ml_collections.ConfigDict()
+    diffusion.num_steps = 1000
+    diffusion.scheduler = 'linear'
+    diffusion.timestep_emb_dim = 64
+    
+    # pretraining
+    config.pretraining = pretraining = ml_collections.ConfigDict()
+    pretraining.batch_size = 1000
+    pretraining.epoch = 300
+
+    # finetuning
+    config.finetuning = finetuning = ml_collections.ConfigDict()
+    finetuning.batch_size = 512
+    finetuning.epoch = 20
+    finetuning.epsilon = 1.0
+    finetuning.max_grad_norm = 1.0
+    finetuning.delta = 1e-5
+    
+    # sampling
+    config.sampling = sampling = ml_collections.ConfigDict()
+    sampling.batch_size = 1000
+
+    # evaluation
+    config.eval = evaluate = ml_collections.ConfigDict()
+
     # test
     config.test = test = ml_collections.ConfigDict()
 
     return config
+

@@ -93,13 +93,6 @@ def update_ema(target_params, source_params, rate=0.999):
             targ.mul_(rate).add_(src.detach(), alpha=1 - rate)
 
 
-def load_checkpoint(path):
-    path = Path(path).resolve()
-    checkpoint = torch.load(path, map_location='cpu', weights_only=True)
-    encoded = (path.parent / checkpoint['encoding']['path']).resolve()
-    return checkpoint, encoded
-
-
 def load_wrapper(path):
     with open(path, "rb") as stream:
         return pickle.load(stream)
@@ -110,16 +103,12 @@ class RunPaths:
     root: Path
 
     @property
-    def encoded(self):
-        return self.root / 'encoded'
+    def pretrain(self):
+        return self.root / 'pretrain'
 
     @property
-    def checkpoints(self):
-        return self.root / 'checkpoints'
-
-    @property
-    def logs(self):
-        return self.root / 'logs'
+    def finetune(self):
+        return self.root / 'finetune'
 
     def samples(self, seed):
         return self.root / 'samples' / f'seed_{seed}'

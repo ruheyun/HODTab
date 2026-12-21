@@ -8,10 +8,11 @@ from torch.utils.data import DataLoader, TensorDataset
 from data import prepare_data, load_data
 from absl import flags, app
 from ml_collections.config_flags import config_flags
+from model import TabDiff
+from utils import RunPaths
 
 
 FLAGS = flags.FLAGS
-flags.DEFINE_string('mode', 'pretrain', 'Which stage to run: pretrain or finetune.')
 config_flags.DEFINE_config_file("config", 'configs/default.py', "Training configuration.", lock_config=True)
 
 
@@ -26,25 +27,25 @@ def build_spec(cfg):
 
     if cfg.data.num_cols is not None:
         spec += [
-            ColumnSpec(col, kind="numeric", coder=cfg.training.num_coder)
+            ColumnSpec(col, kind="numeric", coder=cfg.data.num_coder)
             for col in cfg.data.num_cols
         ]
 
     if cfg.data.cat_cols is not None:
         spec += [
-            ColumnSpec(col, kind="categorical", coder=cfg.training.cat_coder)
+            ColumnSpec(col, kind="categorical", coder=cfg.data.cat_coder)
             for col in cfg.data.cat_cols
         ]
 
     if cfg.data.y_col is not None:
         spec += [
-            ColumnSpec(cfg.data.y_col[0], kind="categorical", coder=cfg.training.y_coder)
+            ColumnSpec(cfg.data.y_col[0], kind="categorical", coder=cfg.data.y_coder)
         ]
 
     return spec
 
 
-def encode_frame(cfg, codec, df):
+def encode_frame(cfg, codec, df, batch_size):
     flag = cfg.data.y_col is not None
     y_name = cfg.data.y_col[0] if flag else None
 
@@ -60,7 +61,7 @@ def encode_frame(cfg, codec, df):
     d_in = Z_feat.shape[1]
 
     dataset = TensorDataset(Z_tensor, y_tensor) if flag else TensorDataset(Z_tensor)
-    train_loader = DataLoader(dataset=dataset, batch_size=cfg.training.batch_size, shuffle=True)
+    train_loader = DataLoader(dataset=dataset, batch_size=batch_size, shuffle=True)
 
     return {
         'train_loader': train_loader,
@@ -69,17 +70,27 @@ def encode_frame(cfg, codec, df):
     }
 
 
-def get_target_df(cfg, public_train_df):
-    private_path = getattr(cfg.data, 'private_path', None)
-    if private_path is None:
-        # TODO: replace with the private data loader once it is available
-        return public_train_df
-    return pd.read_csv(private_path)
+def build_model(cfg, data, stage_cfg):
+    return TabDiff(
+        d_in=data['d_in'],
+        n_classes=data['n_classes'],
+        timestep_emb_dim=cfg.diffusion.timestep_emb_dim,
+        diffusion_total_steps=cfg.diffusion.num_steps,
+        diffusion_scheduler=cfg.diffusion.scheduler,
+        device=cfg.device,
+        num_epochs=stage_cfg.epoch,
+        learning_rate=cfg.optim.lr,
+        optimizer_type=cfg.optim.optimizer,
+        weight_decay=cfg.optim.weight_decay,
+        batch_size=stage_cfg.batch_size,
+        batch_size_sample=cfg.sampling.batch_size,
+        backbone_type=cfg.model.backbone,
+        backbone_config=cfg.model,
+    )
 
 
 def main(argv):
     cfg = FLAGS.config
-    mode = FLAGS.mode
 
     randomSeed = cfg.seed
     torch.manual_seed(randomSeed)
@@ -95,30 +106,60 @@ def main(argv):
 
     prepare_data(data_name=data_name, is_regression=cfg.data.is_regression)
     splits = load_data(data_name)
-    public_train_df = splits['train']
 
-    # The codec is always fit on the public training data.
-    codec = TabCodec(spec, output='frame').fit(public_train_df)
-
-    if mode == 'pretrain':
-        target_df = public_train_df
-    elif mode == 'finetune':
-        target_df = get_target_df(cfg, public_train_df)
+    paths = RunPaths(Path('exp') / data_name)
+    
+    if cfg.pretraining_enabled:
+        public_train_df = pd.read_csv(paths.root / 'llm.csv')
+        fit_data = public_train_df
     else:
-        raise ValueError(f'Unknown mode: {mode}')
+        fit_data = splits['train']
 
-    data = encode_frame(cfg, codec, target_df)
+    codec = TabCodec(spec, output='frame').fit(fit_data)
 
-    if mode == 'pretrain' and cfg.data.y_col is not None:
+    # ========== pretrain ==========
+    if cfg.pretraining_enabled:
+        data = encode_frame(cfg, codec, public_train_df, cfg.pretraining.batch_size)
+
         assert data['n_classes'] == cfg.data.n_classes, "n_classes is error"
 
-    if mode == 'pretrain':
-        from pretrain import pretrain
-        pretrain(data, cfg)
-    else:
-        from finetune import finetune
-        finetune(data, cfg)
+        model = build_model(cfg, data, cfg.pretraining)
+        
+        model.fit(data['train_loader'])
+
+        model.save(paths.pretrain / 'checkpoints', paths.pretrain / 'logs')
+
+    # ========== finetune ==========
+    if cfg.finetuning_enabled:
+        data = encode_frame(cfg, codec, splits['train'], cfg.finetuning.batch_size)
+
+        assert data['n_classes'] == cfg.data.n_classes, "n_classes is error"
+
+        if cfg.pretraining_enabled:
+            model = TabDiff.load(
+                paths.pretrain / 'checkpoints',
+                device=cfg.device,
+                num_epochs=cfg.finetuning.epoch,
+                batch_size=cfg.finetuning.batch_size,
+                learning_rate=cfg.optim.lr,
+                weight_decay=cfg.optim.weight_decay,
+            )
+        else:
+            model = build_model(cfg, data, cfg.finetuning)
+
+        model.fit(data['train_loader'])
+
+        model.save(paths.finetune / 'checkpoints', paths.finetune / 'logs')
+
+    # ========== generate ==========
+    if cfg.generation_enabled:
+        pass
+
+    # ========== evaluate ==========
+    if cfg.evaluation_enabled:
+        pass
 
 
 if __name__ == '__main__':
     app.run(main)
+
