@@ -9,13 +9,13 @@ from sklearn.metrics import classification_report, accuracy_score, f1_score, pre
 from sklearn.metrics import explained_variance_score, mean_squared_error, mean_absolute_error, r2_score
 
 
-def tstr(pt=None, task=None):
+def tstr(syn_df, val_df, test_df, target_col, task=None):
+    X_train, y_train = syn_df.drop(columns=[target_col]), syn_df[target_col]
+    X_val, y_val = val_df.drop(columns=[target_col]), val_df[target_col]
+    X_test, y_test = test_df.drop(columns=[target_col]), test_df[target_col]
+
     if task not in ("binary", "multiclass", "regression"):
         raise ValueError("task is error")
-
-    train_data = 0
-    val_data = 0
-    test_data = 0
 
     if task == 'binary':
         params = dict(
@@ -57,7 +57,7 @@ def tstr(pt=None, task=None):
         preds = model.predict(X_test)
         probs = model.predict_proba(X_test)[:, 1]
         metrics["accuracy"] = accuracy_score(y_test, preds)
-        metrics["f1"] = f1_score(y_test, preds, average="binary")
+        metrics["f1"] = f1_score(y_test, preds, average="weighted")
         try:
             metrics["auc"] = roc_auc_score(y_test, probs)
         except ValueError:
@@ -81,7 +81,6 @@ def tstr(pt=None, task=None):
 
     return dict(
         task=task,
-        model=model,
         metrics=metrics,
         best_iteration=getattr(model, "best_iteration", None),
         best_score=getattr(model, "best_score", None),

@@ -10,6 +10,7 @@ from absl import flags, app
 from ml_collections.config_flags import config_flags
 from model import TabDiff
 from utils import RunPaths
+from eval import tstr
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -221,7 +222,13 @@ def main(argv):
 
     # ========== evaluate ==========
     if cfg.evaluation_enabled:
-        pass
+        sample_path = paths.samples(cfg.seed) / f'samples_{cfg.generation.checkpoint}.csv'
+        syn_df = pd.read_csv(sample_path)
+        result = tstr(syn_df, splits['val'], splits['test'], cfg.data.y_col[0], 'binary')
+
+        out_path = paths.evaluation(cfg.seed) / f'tstr.json'
+        write_json(out_path, result)
+        print(f'Evaluation saved to {out_path}')
 
 
 if __name__ == '__main__':
