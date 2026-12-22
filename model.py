@@ -139,7 +139,7 @@ class TabDiff:
             max_grad_norm=self.max_grad_norm,
         )
 
-        self.diffuser.compute_loss = self.diffusion._module.compute_loss
+        self.diffuser.compute_loss = self.diffuser._module.compute_loss
         # the scheduler must track the wrapped optimizer
         self.lr_scheduler = CosineAnnealingLR(self.optimizer, T_max=self.num_epochs)
         self.privacy_engine = privacy_engine

@@ -4,6 +4,9 @@ from configs.base_config import get_base_config
 def get_config():
     config = get_base_config()
 
+    config.pretraining.epoch = 5
+    config.finetuning.epoch = 5
+
     config.data.dataset = "default"
     config.data.is_regression = False
     config.data.n_classes = 2
