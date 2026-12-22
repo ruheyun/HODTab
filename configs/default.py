@@ -8,6 +8,7 @@ def get_config():
     config.finetuning.epoch = 5
 
     config.data.dataset = "default"
+    config.data.public_path = 'llm_data/default.csv'
     config.data.is_regression = False
     config.data.n_classes = 2
     config.data.num_cols = [

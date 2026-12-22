@@ -114,7 +114,7 @@ def main(argv):
     paths = RunPaths(Path('exp') / data_name)
     
     if cfg.pretraining_enabled:
-        public_train_df = pd.read_csv(paths.root / 'llm.csv')
+        public_train_df = pd.read_csv(Path(cfg.data.public_path))
         fit_data = public_train_df
     else:
         fit_data = splits['train']
