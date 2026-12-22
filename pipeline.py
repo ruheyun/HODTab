@@ -10,6 +10,8 @@ from absl import flags, app
 from ml_collections.config_flags import config_flags
 from model import TabDiff
 from utils import RunPaths
+import warnings
+warnings.filterwarnings('ignore')
 
 
 FLAGS = flags.FLAGS
@@ -93,10 +95,7 @@ def build_model(cfg, data, stage_cfg, dp_enabled=False):
     )
 
 
-def main(argv):
-    cfg = FLAGS.config
-
-    randomSeed = cfg.seed
+def set_seed(randomSeed):
     torch.manual_seed(randomSeed)
     torch.cuda.manual_seed(randomSeed)
     torch.cuda.manual_seed_all(randomSeed)
@@ -104,6 +103,43 @@ def main(argv):
     torch.backends.cudnn.benchmark = False
     np.random.seed(randomSeed)
 
+
+def generate(cfg, codec, model, ref_df, out_path):
+    flag = cfg.data.y_col is not None
+    y_name = cfg.data.y_col[0] if flag else None
+
+    ref_encoded = codec.transform(ref_df)
+
+    if flag:
+        labels = ref_encoded[y_name].astype(int).to_numpy().reshape(-1)
+        x_gen, y_gen = model.sample(label=torch.tensor(labels, dtype=torch.long))
+    else:
+        x_gen, y_gen = model.sample(n_samples=len(ref_df))
+
+    if isinstance(x_gen, torch.Tensor):
+        x_gen = x_gen.cpu().numpy()
+
+    feat_cols = ref_encoded.drop(columns=[y_name]).columns if flag else ref_encoded.columns
+    Z_feat_gen = pd.DataFrame(x_gen, columns=feat_cols)
+    if flag:
+        Z_feat_gen[y_name] = y_gen.cpu().numpy()
+
+    Z_full = Z_feat_gen[ref_encoded.columns]
+    reverse = codec.inverse_transform(Z_full)
+    reverse = reverse[ref_df.columns]
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    reverse.to_csv(out_path, index=False, header=True)
+
+    return out_path
+
+
+def main(argv):
+    cfg = FLAGS.config
+
+    set_seed(cfg.seed)
+    
     data_name = cfg.data.dataset
 
     spec = build_spec(cfg)
@@ -114,6 +150,10 @@ def main(argv):
     paths = RunPaths(Path('exp') / data_name)
     
     if cfg.pretraining_enabled:
+        public_train_df = pd.read_csv(Path(cfg.data.public_path))
+        fit_data = public_train_df
+    elif cfg.generation_enabled:
+        # generation-only run: reuse the public codec used by pretrain/finetune
         public_train_df = pd.read_csv(Path(cfg.data.public_path))
         fit_data = public_train_df
     else:
@@ -161,7 +201,23 @@ def main(argv):
 
     # ========== generate ==========
     if cfg.generation_enabled:
-        pass
+        stage = cfg.generation.checkpoint
+        if stage == 'pretrain':
+            checkpoint_dir = paths.pretrain
+        elif stage == 'finetune':
+            checkpoint_dir = paths.finetune
+        else:
+            raise ValueError(f"Unknown generation checkpoint: {stage}")
+
+        checkpoint_path = checkpoint_dir / 'checkpoints' / 'checkpoint.pt'
+        if not checkpoint_path.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+        model = TabDiff.load(checkpoint_dir / 'checkpoints', device=cfg.device)
+
+        out_path = paths.samples(cfg.seed) / f'samples_{stage}.csv'
+        generate(cfg, codec, model, splits['train'], out_path)
+        print(f'Samples saved to {out_path}')
 
     # ========== evaluate ==========
     if cfg.evaluation_enabled:
