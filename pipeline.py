@@ -10,7 +10,7 @@ from absl import flags, app
 from ml_collections.config_flags import config_flags
 from model import TabDiff
 from utils import RunPaths
-from eval import tstr
+from eval import tstr, evaluate, column_shape
 import warnings
 warnings.filterwarnings('ignore')
 
@@ -105,18 +105,23 @@ def set_seed(randomSeed):
     np.random.seed(randomSeed)
 
 
-def average_metrics(metrics_list):
-    if not metrics_list:
+def average_nested(list_of_dicts):
+    if not list_of_dicts:
         return {}
 
     keys = set()
-    for metrics in metrics_list:
-        keys.update(metrics.keys())
+    for d in list_of_dicts:
+        keys.update(d.keys())
 
     averaged = {}
     for key in keys:
-        values = [m[key] for m in metrics_list if key in m and m[key] is not None]
-        averaged[key] = float(np.mean(values)) if values else None
+        values = [d[key] for d in list_of_dicts if key in d and d[key] is not None]
+        if not values:
+            averaged[key] = None
+        elif isinstance(values[0], dict):
+            averaged[key] = average_nested(values)
+        else:
+            averaged[key] = float(np.mean(values))
 
     return averaged
 
@@ -169,10 +174,10 @@ def main(argv):
     if cfg.pretraining_enabled:
         public_train_df = pd.read_csv(Path(cfg.data.public_path))
         fit_data = public_train_df
-    elif cfg.generation_enabled:
-        # generation-only run: reuse the public codec used by pretrain/finetune
-        public_train_df = pd.read_csv(Path(cfg.data.public_path))
-        fit_data = public_train_df
+    # elif cfg.generation_enabled:
+    #     # generation-only run: reuse the public codec used by pretrain/finetune
+    #     public_train_df = pd.read_csv(Path(cfg.data.public_path))
+    #     fit_data = public_train_df
     else:
         fit_data = splits['train']
 
@@ -241,19 +246,37 @@ def main(argv):
     if cfg.evaluation_enabled:
         stage = cfg.generation.checkpoint
         run_metrics = []
+        run_wd_jsd = []
+        run_col_sha = []
+
+        real_features = splits['train'].drop(columns=[cfg.data.y_col[0]])
+        metadata = {"columns": {}}
+        for col in cfg.data.num_cols:
+            metadata["columns"][col] = {"sdtype": "numerical"}
+        for col in cfg.data.cat_cols:
+            metadata["columns"][col] = {"sdtype": "categorical"}
+
         for i in range(3):
             sample_path = paths.samples(cfg.seed) / f'samples_{stage}_{i}.csv'
             syn_df = pd.read_csv(sample_path)
+            syn_features = syn_df.drop(columns=[cfg.data.y_col[0]])
+
             result = tstr(syn_df, splits['val'], splits['test'], cfg.data.y_col[0], cfg.data.task_type)
             run_metrics.append(result['metrics'])
+            run_wd_jsd.append(evaluate(splits['train'], syn_df, cfg.data.num_cols, cfg.data.cat_cols))
+            run_col_sha.append(column_shape(real_features, syn_features, metadata=metadata))
 
-        metrics = average_metrics(run_metrics)
+        metrics = average_nested(run_metrics)
+        wd_jsd = average_nested(run_wd_jsd)
+        col_sha = average_nested(run_col_sha)
 
-        out_path = paths.evaluation(cfg.seed) / 'tstr.json'
+        out_path = paths.evaluation(cfg.seed) / 'evaluation.json'
         write_json(out_path, {
             'task': cfg.data.task_type,
             'n_runs': len(run_metrics),
             'metrics': metrics,
+            'wd_jsd': wd_jsd,
+            'column_shape': col_sha,
         })
         print(f'Evaluation saved to {out_path}')
 

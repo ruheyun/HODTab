@@ -137,21 +137,9 @@ def evaluate(real_df, syn_df, numerical_cols, categorical_cols,
     }
 
 
-def build_metadata(df: pd.DataFrame) -> dict:
-    columns = {}
-    for col in df.columns:
-        if pd.api.types.is_numeric_dtype(df[col]):
-            columns[col] = {"sdtype": "numerical"}
-        elif pd.api.types.is_datetime64_any_dtype(df[col]):
-            columns[col] = {"sdtype": "datetime"}
-        else:
-            columns[col] = {"sdtype": "categorical"}
-    return {"columns": columns}
-
-
 def column_shape(real_df, syn_df, metadata=None):
     if metadata is None:
-        metadata = build_metadata(real_df)
+        raise ValueError('metadata is None.')
 
     report = QualityReport()
     report.generate(real_df, syn_df, metadata=metadata, verbose=False)

@@ -4,8 +4,8 @@ from configs.base_config import get_base_config
 def get_config():
     config = get_base_config()
 
-    config.pretraining.epoch = 5
-    config.finetuning.epoch = 5
+    config.pretraining.epoch = 300
+    config.finetuning.epoch = 300
 
     config.data.dataset = "default"
     config.data.public_path = 'llm_data/default.csv'
