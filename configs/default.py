@@ -10,6 +10,7 @@ def get_config():
     config.data.dataset = "default"
     config.data.public_path = 'llm_data/default.csv'
     config.data.is_regression = False
+    config.data.task_type = 'binary'  # multiclass regression
     config.data.n_classes = 2
     config.data.num_cols = [
         "LIMIT_BAL",

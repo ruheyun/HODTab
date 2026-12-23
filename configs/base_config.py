@@ -7,10 +7,10 @@ def get_base_config():
     config.seed = 2026
     config.device = torch.device('cuda:0') if torch.cuda.is_available() else torch.device('cpu')
     config.pretraining_enabled = False
-    config.finetuning_enabled = False
-    config.generation_enabled = False
+    config.finetuning_enabled = True
+    config.generation_enabled = True
     config.evaluation_enabled = True
-    config.dp_enabled = True
+    config.dp_enabled = False
 
     # data
     config.data = data = ml_collections.ConfigDict()

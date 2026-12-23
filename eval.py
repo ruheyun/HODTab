@@ -26,7 +26,7 @@ def tstr(syn_df, val_df, test_df, target_col, task=None):
     elif task == 'multiclass':
         params = dict(
             objective="multi:softprob",
-            num_class=3,
+            num_class=max(y_train.nunique(), y_val.nunique(), y_test.nunique()),
             eval_metric="mlogloss",
         )
         ModelCls = XGBClassifier
@@ -84,7 +84,7 @@ def tstr(syn_df, val_df, test_df, target_col, task=None):
         metrics=metrics,
         best_iteration=getattr(model, "best_iteration", None),
         best_score=getattr(model, "best_score", None),
-        history=model.evals_result(),
+        # history=model.evals_result(),
     )
 
 

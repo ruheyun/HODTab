@@ -105,6 +105,22 @@ def set_seed(randomSeed):
     np.random.seed(randomSeed)
 
 
+def average_metrics(metrics_list):
+    if not metrics_list:
+        return {}
+
+    keys = set()
+    for metrics in metrics_list:
+        keys.update(metrics.keys())
+
+    averaged = {}
+    for key in keys:
+        values = [m[key] for m in metrics_list if key in m and m[key] is not None]
+        averaged[key] = float(np.mean(values)) if values else None
+
+    return averaged
+
+
 def generate(cfg, codec, model, ref_df, out_path):
     flag = cfg.data.y_col is not None
     y_name = cfg.data.y_col[0] if flag else None
@@ -216,18 +232,29 @@ def main(argv):
 
         model = TabDiff.load(checkpoint_dir / 'checkpoints', device=cfg.device)
 
-        out_path = paths.samples(cfg.seed) / f'samples_{stage}.csv'
-        generate(cfg, codec, model, splits['train'], out_path)
-        print(f'Samples saved to {out_path}')
+        for i in range(3):
+            out_path = paths.samples(cfg.seed) / f'samples_{stage}_{i}.csv'
+            generate(cfg, codec, model, splits['train'], out_path)
+        print(f'Samples saved to {paths.samples(cfg.seed)}')
 
     # ========== evaluate ==========
     if cfg.evaluation_enabled:
-        sample_path = paths.samples(cfg.seed) / f'samples_{cfg.generation.checkpoint}.csv'
-        syn_df = pd.read_csv(sample_path)
-        result = tstr(syn_df, splits['val'], splits['test'], cfg.data.y_col[0], 'binary')
+        stage = cfg.generation.checkpoint
+        run_metrics = []
+        for i in range(3):
+            sample_path = paths.samples(cfg.seed) / f'samples_{stage}_{i}.csv'
+            syn_df = pd.read_csv(sample_path)
+            result = tstr(syn_df, splits['val'], splits['test'], cfg.data.y_col[0], cfg.data.task_type)
+            run_metrics.append(result['metrics'])
 
-        out_path = paths.evaluation(cfg.seed) / f'tstr.json'
-        write_json(out_path, result)
+        metrics = average_metrics(run_metrics)
+
+        out_path = paths.evaluation(cfg.seed) / 'tstr.json'
+        write_json(out_path, {
+            'task': cfg.data.task_type,
+            'n_runs': len(run_metrics),
+            'metrics': metrics,
+        })
         print(f'Evaluation saved to {out_path}')
 
 
